@@ -9,7 +9,7 @@
 #   logo        0.70 x 0.70 m plane, UV 0..1  -> farm logo texture
 #   nameBand    farm-coloured strip            -> farm colour
 #   nameText    1.50 x 0.11 m area             -> farm name characters
-#   lightSpot1/2, bulb1/2                      -> night lighting
+#   lightSpot1/2, ledStrip                     -> night lighting (LED bar)
 #   collision                                   -> simple collision box
 
 import math
@@ -17,7 +17,7 @@ import sys
 
 import bpy
 import bmesh
-from mathutils import Vector
+from mathutils import Euler, Vector
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 OUT_DIR = argv[0] if argv else "//"
@@ -290,56 +290,44 @@ def build():
     text_obj.rotation_euler = (math.radians(90), 0, 0)
     text.materials.append(m["white"])
 
-    # Two gooseneck lamps fixed on the top cap, lighting the board.
+    # Modern LED light bar on one short central arm, lighting the plate.
     lights = empty("lights", root)
-    target = Vector((0, BOARD_FRONT, (BOARD_BOTTOM + BOARD_TOP) / 2))
-    for index, lx in enumerate((-LAMP_X, LAMP_X), start=1):
-        base = Vector((lx, -0.04, BOARD_TOP + 0.08))
-        box("lampClamp%d" % index, (0.06, 0.08, 0.025), base + Vector((0, 0, 0.0125)), visuals, m["darkSteel"], bevel=0.004)
-        curve = bpy.data.curves.new("lampArm%d" % index, "CURVE")
-        curve.dimensions = "3D"
-        curve.bevel_depth = 0.014
-        curve.bevel_resolution = 3
-        curve.resolution_u = 10
-        spline = curve.splines.new("BEZIER")
-        spline.bezier_points.add(2)
-        pts = [base + Vector((0, 0, 0.02)), base + Vector((0, -0.14, 0.24)), base + Vector((0, -0.48, 0.22))]
-        handles = [(Vector((0, 0, -0.06)), Vector((0, 0, 0.12))),
-                   (Vector((0, 0.07, -0.08)), Vector((0, -0.07, 0.08))),
-                   (Vector((0, 0.16, 0.03)), Vector((0, -0.05, -0.02)))]
-        for bp, co, (hl, hr) in zip(spline.bezier_points, pts, handles):
-            bp.co = co
-            bp.handle_left = co + hl
-            bp.handle_right = co + hr
-        arm = link(bpy.data.objects.new("lampArm%d" % index, curve), visuals)
-        curve.materials.append(m["darkSteel"])
-        bpy.ops.object.select_all(action="DESELECT")
-        arm.select_set(True)
-        bpy.context.view_layer.objects.active = arm
-        bpy.ops.object.convert(target="MESH")
+    cap_top = BOARD_TOP + 0.08
+    box("lampMount", (0.10, 0.08, 0.012), (0, -0.04, cap_top + 0.006), visuals, m["darkSteel"], bevel=0.003)
+    # Slim square arm: up 6 cm, then forward 32 cm with a slight rise.
+    box("lampArmUp", (0.025, 0.025, 0.07), (0, -0.04, cap_top + 0.045), visuals, m["darkSteel"], bevel=0.003)
+    arm = box("lampArm", (0.025, 0.34, 0.025), (0, -0.04 - 0.17, cap_top + 0.085), visuals, m["darkSteel"], bevel=0.003)
+    arm.rotation_euler = (math.radians(-6), 0, 0)
+    bar_pos = Vector((0, -0.40, cap_top + 0.105))
+    target = Vector((0, BOARD_FRONT, (PLATE_TOP + PLATE_BOTTOM) / 2 - 0.05))
+    direction = (target - bar_pos).normalized()
+    # Only tilt around X: the bar stays horizontal, its LED face (-Z) looks at the plate.
+    rot = Euler((math.atan2(direction.y, -direction.z), 0, 0))
+    bar = empty("lightBar", visuals)
+    bar.location = bar_pos
+    bar.rotation_euler = rot
+    # Aluminium profile 1.40 m, LED strip on the face looking at the plate.
+    box("lightBarBody", (1.40, 0.055, 0.032), (0, 0, 0), bar, m["darkSteel"], bevel=0.008, segments=3)
+    box("lightBarEndL", (0.012, 0.06, 0.036), (-0.706, 0, 0), bar, m["darkSteel"], bevel=0.003)
+    box("lightBarEndR", (0.012, 0.06, 0.036), (0.706, 0, 0), bar, m["darkSteel"], bevel=0.003)
+    plane("ledStrip", 1.34, 0.022, (0, 0, -0.0165), bar, m["glass"]).rotation_euler = (math.radians(-90), 0, 0)
 
-        head_pos = pts[2] + Vector((0, -0.02, -0.03))
-        direction = (target + Vector((lx * 0.35, 0, 0)) - head_pos).normalized()
-        rot = direction.to_track_quat("-Z", "Y").to_euler()
-        head = empty("lampHead%d" % index, visuals)
-        head.location = head_pos
-        head.rotation_euler = rot
-        # Shade: open cone (-Z = light direction), bulb disc inside.
-        shade = cylinder("lampShade%d" % index, 0.085, 0.13, (0, 0, -0.03), head, m["darkSteel"], verts=24,
-                         radius_top=0.045)
-        cylinder("lampBack%d" % index, 0.047, 0.03, (0, 0, 0.045), head, m["darkSteel"], verts=24)
-        cylinder("bulb%d" % index, 0.07, 0.006, (0, 0, -0.092), head, m["glass"], verts=24)
-
+    # In game: 2 spot lights inside the bar (lightSpot1/2). Preview: one area light.
+    for index, lx in enumerate((-0.4, 0.4), start=1):
         light_data = bpy.data.lights.new("lightSpot%d" % index, "SPOT")
-        light_data.energy = 260.0
-        light_data.color = (1.0, 0.86, 0.65)
-        light_data.spot_size = math.radians(85)
-        light_data.spot_blend = 0.45
-        light_data.shadow_soft_size = 0.05
+        light_data.energy = 0.0
+        light_data.spot_size = math.radians(110)
         light = link(bpy.data.objects.new("lightSpot%d" % index, light_data), lights)
-        light.matrix_world = head.matrix_world.copy()
-        light.location = head_pos + direction * 0.1
+        light.location = bar_pos + Vector((lx, 0, 0)) + direction * 0.03
         light.rotation_euler = rot
+    area_data = bpy.data.lights.new("preview_ledArea", "AREA")
+    area_data.shape = "RECTANGLE"
+    area_data.size, area_data.size_y = 1.34, 0.022
+    area_data.energy = 140.0
+    area_data.color = (1.0, 0.93, 0.82)
+    area = link(bpy.data.objects.new("preview_ledArea", area_data), lights)
+    area.location = bar_pos + direction * 0.02
+    area.rotation_euler = rot
 
     # Simple collision box (whole sign), hidden in renders.
     col = box("collision", (2 * POST_X + 0.5, 0.45, POST_TOP + 0.1), (0, 0.02, (POST_TOP + 0.1) / 2 - 0.05),
@@ -388,10 +376,10 @@ def setup_render(night):
         sun_obj.rotation_euler = (math.radians(50), math.radians(10), math.radians(-35))
 
     for obj in scene.objects:
-        if obj.type == "LIGHT" and obj.name.startswith("lightSpot"):
+        if obj.type == "LIGHT" and obj.name.startswith(("lightSpot", "preview_ledArea")):
             obj.hide_render = not night
     glass = bpy.data.materials["bulb"].node_tree.nodes["Principled BSDF"]
-    glass.inputs["Emission Strength"].default_value = 25.0 if night else 0.0
+    glass.inputs["Emission Strength"].default_value = 30.0 if night else 0.0
 
 
 def add_preview_ground_and_camera():
