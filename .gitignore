@@ -14,3 +14,6 @@ desktop.ini
 # Local test data (logs, savegames) - never commit
 log*.txt
 /local/
+__pycache__/
+*.pyc
+*.blend1
